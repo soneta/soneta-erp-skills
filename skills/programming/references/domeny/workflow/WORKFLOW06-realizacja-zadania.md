@@ -21,6 +21,24 @@
 > pól `Operator` / `TakeOverITaskUser` / `IsNotification` / `Progress` — i tak są opisane
 > poniższe receptury. Tabela `Tasks` to dane **operacyjne** — wystarczy zwykła sesja i transakcja.
 
+> **Decyzje jako przyciski na formularzu obiektu.** Sposób podejmowania decyzji przez operatora
+> ustawia `TaskInterfaceModeEnum`:
+> „Domyślny”, „Lista” (`SelectMode`), „Przyciski (Zapisz i zamknij)” (`WizardMode`) i
+> „Przyciski (Zapisz)” (`WizardModeSave`). Na zadaniu włącza go plug-in „Wybór ścieżki w procesie
+> w formie przycisków” (`TaskPlugIn` `00000000-0016-0011-0073`), a na całej definicji
+> `ExtendedWfDefinition.InterfaceMode`.
+> - W trybie przycisków panel `IGuidedRow.WfPage.form.xml` rysuje każdą dostępną decyzję jako
+>   przycisk z jej nazwą.
+> - Kliknięcie (`SingleCommand.InvokeQC`) ustawia `Task.UserDecision`, pokazuje okno
+>   `.QueryContext` przejścia, jeśli ono jest, i zwraca `FormAction.SaveAndCloseWithConfirmation`
+>   (albo `SaveWithConfirmation`). Przycisk decyzji jest więc też przyciskiem zapisu formularza.
+> - W trybie „Lista” decyzje są polami wyboru, a zatwierdza się osobno.
+> - Widocznością steruje `.IsVisible(...)` przejścia w skrypcie silnika.
+>
+> Wzorzec „Wyślij do akceptacji / Zatwierdź bez akceptacji” na zadaniu startowym: dwie decyzje
+> z wzajemnie wykluczającym się `.IsVisible` i `InterfaceMode = WizardMode`. Czy przycisk pokazuje
+> podpis z `.GetCaption`, czy nazwę przejścia — do potwierdzenia na żywo.
+
 ### WORKFLOW-F1 — Odczytanie szczegółów zadania — dostępne operacje (★)
 
 **Cel:** dla aktywnego zadania workflow ustalić, **co operator może z nim zrobić**: jakie decyzje
