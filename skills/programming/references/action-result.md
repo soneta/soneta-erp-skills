@@ -204,6 +204,19 @@ return new PromptResult(prompt) {
   po kolekcjach.
 - Odpowiedź agenta to treść niezaufana: pokazując ją jako HTML, konwertuj Markdown bez
   przepuszczania surowego HTML.
+=======
+> **⚠️ Długa operacja w handlerze przycisku a pasek postępu.** Handler (`YesHandler` itd.) wykonuje
+> się **poza** akcją workera — `ActionMode.Progress` akcji go nie obejmuje (WinForms zamyka okno
+> postępu przed pokazaniem message boxa), a WinForms nie ma
+> ambientnego listenera `TraceInfo`, więc zgłoszenia postępu z handlera nigdzie nie trafiają
+> (klient przeglądarkowy słucha zawsze — tam postęp działa). Długą operację za potwierdzeniem
+> buduje się inaczej: **dialog parametrów przed akcją** — worker dziedziczy po `ContextBase`
+> i ma `[Context] public Potwierdzenie Parametry` (klasa `ContextBase`, może mieć własny
+> pageform po `DataType="...Worker+Potwierdzenie,Assembly"`); platforma otwiera dialog (OK/Anuluj)
+> **przed** wykonaniem akcji, więc praca biegnie wewnątrz akcji, pod oknem postępu
+> (`ActionMode.Progress` albo `SilentStartProgress` — okno od pierwszego zgłoszenia `TraceInfo`).
+> Przycisk „Anuluj" okna postępu rzuca `CancelException` z najbliższego wywołania `TraceInfo` —
+> wyjątek jest wyciszany w UI (`CancelException.IsHidden`), a transakcje robią rollback.
 
 ## Otwieranie obiektów i okien
 
@@ -487,6 +500,42 @@ handler, który dostaje uzupełnione obiekty parametrów jako argumenty. Po `Can
 4. Jeśli czegoś brakuje, otwiera okno parametrów (renderowane przez `QueryContextRenderer`).
 5. Po `OK` wywołuje handler z parametrami pobranymi z `Context`.
 6. Wartość zwrócona z handlera staje się **kolejnym action result** (rekurencyjnie obsługiwana).
+
+#### Jak wygląda okno — to samo dla `[Context] Parametry` workera
+
+Okno przed akcją workera z parametrem `[Context]` typu `ContextBase` **jest** oknem
+`QueryContextInformation`. Nie ma osobnego,
+„lżejszego” typu okna. Renderer okna wstawia treść do stałego szkieletu z paskiem OK/Anuluj (inny w web, inny w WinForms),
+a o wyglądzie decyduje tylko to, co wstawia:
+
+| Typ parametrów | Co trafia do okna |
+|---|---|
+| **bez** pageform | automatyczne `Field` dla każdej widocznej property, w `Group` z podpisem z `[Category]`; property `string` to **pole edycyjne**, nie etykieta |
+| **z** pageform (`DataType=…+Parametry`) | dzieci `<Page>` wyjęte ze strony; gdy nie ma wśród nich `<Group>`, trafiają do `Group` z `CaptionHtml` strony, gdy jest — do `Stack`. `Width`/`Height` strony stają się **minimalnym** rozmiarem okna (`minWidth`/`minHeight`), bez nich okno dopasowuje się do treści |
+
+`DataFormStyle(DefaultWidth/DefaultHeight)` ustawia tu tylko minimum, `UseDialog` nic nie zmienia.
+`[DefaultForm("X.form.xml")]` czyta wyłącznie Workflow i konwerter w Core.UI — renderer
+parametrów go ignoruje. Etykieta wielowierszowa o wysokości zależnej od tekstu:
+kontener z `RenderMethodName` liczący `Height` w kodzie (skill `/soneta:form-xml`, sekcja Label).
+
+> **⚠️ Przyciski okna parametrów są sztywne: `OK` + `Anuluj`.** Dotyczy też okna przed akcją workera
+> z `[Context] Parametry`. Nie ma API, które zmienia podpis albo dodaje przycisk akceptacji
+> (np. „Zatwierdź” / „Wyślij do decyzji”). Nie mają takiej właściwości ani `QueryContextInformation`,
+> ani `ActionAttribute`, ani `DataFormStyleAttribute`.
+> - WinForms i web mają przyciski `OK` i `Anuluj` na stałe; jedyny dodatkowy przycisk to wewnętrzne
+>   „Ustaw jako domyślne” w WinForms.
+> - Obejście przyciskiem `<Command>` w pageformie parametrów, który zwraca `FormAction.SaveAndClose`,
+>   **nie zamyka okna** — obsługa tego rezultatu zakłada pełny formularz obiektu, a okno parametrów nim nie jest.
+> - `IApprovable` na klasie parametrów nic nie daje: okno parametrów go nie rozpoznaje.
+> - `IApprovable.ButtonCaption` zmienia podpis tylko na **pełnym** formularzu obiektu i tylko przy
+>   `Transaction is Session && IsAllowed`. Daje **jeden** przycisk z własnym podpisem. Drugi przycisk ma
+>   podpis stały: web „Zapisz i zamknij”, WinForms „Zapisz”.
+> - Dialog `UseDialog` ma na stałe „OK”/„Anuluj” albo samo „Zamknij” przy `OnlyClose`
+>  . Do tego klienci zachowują się różnie
+>   przy obiekcie `IApprovable`: w WinForms „OK” może zatwierdzać, w web „OK” zamyka z akceptacją, ale bez `OnApprove`.
+>
+> Wybór sposobu wykonania robi się więc polem w oknie, np. enumem „Sposób”, przy zwykłym `OK`.
+> Własne przyciski wymagają zmiany platformy w obu klientach.
 
 #### Tworzenie — fabryki `Create`
 
