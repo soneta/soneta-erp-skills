@@ -138,6 +138,24 @@ atrybutu `[Description]` wygenerowanej klasy tabeli.
 | `description` | | string | Jedno/dwuzdaniowy opis pola (tooltip) |
 | `category` | | string | Kategoria w edytorze właściwości |
 
+#### `caption` i `description` — teksty dla użytkownika końcowego
+
+Oba atrybuty trafiają do **użytkownika**, nie do programisty:
+
+- `description` kolumny → opis pola w siatce właściwości, web „Pokaż opis", BI i schemat dla agentów AI;
+  brak opisu daje `Pole 'Nazwa'`.
+- `description` modułu i tabeli → opis folderu w eksploratorze i ranking wyszukiwania globalnego.
+
+Dlatego: **jedno zdanie, najwyżej dwa**, o znaczeniu pola albo skutku jego ustawienia. Fakty
+implementacyjne (FK, guid, upsert, drill-down, `keyclass`, nazwy tabel fizycznych, „dlaczego
+readonly") należą do komentarza XML `<!-- -->`, nie do `description`.
+
+**Domyślna etykieta** przy braku `caption` powstaje z nazwy (`CaptionAttribute.ConvertName`): rozbija CamelCase na słowa, pierwsze słowo zostawia,
+resztę zmniejsza. Nazwa właściwości nie ma polskich znaków, więc etykieta też ich nie ma:
+`Sciezka` → „Sciezka", `KolumnaPorownania` → „Kolumna porownania", `BOWn` → „BO wn",
+`DBItem` → „DB item". **Dopisuj `caption`**, gdy nazwa gubi ogonki, zawiera skrót albo jest
+techniczna (`ZrodloBazaGuid` → `caption="Guid bazy źródłowej"`).
+
 #### Kolizje nazw kolumn z członkami klasy `Row`
 
 Kolumna o nazwie pokrywającej się z publicznym członkiem bazowej klasy wiersza generuje property
@@ -258,7 +276,7 @@ skill `/soneta:programming` (row-types.md).
 | Atrybut | Typ | Opis |
 |---------|-----|------|
 | `children` | string | Nazwa kolekcji dzieci w obiekcie nadrzędnym |
-| `relname` | string | Opis relacji |
+| `relname` | string | ⚠️ **Przestarzały — nie używać w nowych plikach.** Platforma go nie obsługuje. XSD nadal go dopuszcza, więc XML z nim waliduje się i buduje **bez żadnego ostrzeżenia** — martwy atrybut nie daje sygnału. Występuje jeszcze w części przykładów — traktuj je jako historyczne i nie przenoś `relname` do nowego XML-a |
 | `relguided` | string | `inner` = nawigacja wewnętrzna |
 | `relright` | boolean | `true` = prawa do relacji |
 | `reldefault` | boolean | `true` = domyślna relacja |
@@ -300,7 +318,39 @@ skill `/soneta:programming` (row-types.md).
 |---------|-----|------|
 | `localization` | LocalizationType | `none`/`dictionary`/`db` |
 | `name12` | string | Skrócona nazwa kolumny (max 12 zn.) |
-| `cstype` | string | Nadpisanie typu C# |
+
+### `cstype` — nadpisanie typu C# generowanej property
+
+`type` decyduje o warstwie bazodanowej (kolumna SQL, a dla relacji — tabela docelowa, FK,
+lookup, `delete`/`relname`). `cstype` zmienia **wyłącznie typ C# property** w generowanym
+`*.business.cs` — getter/setter dostają rzutowanie na wskazany typ, baza i relacja zostają
+bez zmian. Przykład: `UrzadSkarbowy type="UrzadSkarbowy" cstype="IPodmiotUI"`
+→ w `*.business.cs` `public IPodmiotUI UrzadSkarbowy { get { return
+(IPodmiotUI)GetRowReference(ref record.UrzadSkarbowy); } ... }`.
+
+Zastosowania spotykane w platformie:
+1. **Interfejs zamiast klasy konkretnej** (odsprzęganie modułów): `type="UrzadSkarbowy"
+   cstype="IKontrahent"` (Core), `type="PozycjaBudzProj" cstype="IPozycjaBudzProjRow"` —
+   kod konsumujący operuje na interfejsie z Soneta.Core, bez zależności od modułu z klasą.
+2. **Zawężenie do podtypu selector'a**: `type="Zaplata" cstype="Wplata"` /
+   `cstype="Wyplata"` (Kasa), `type="EwidencjaSP" cstype="RachunekBankowyFirmy"` — kolumna
+   zawsze wskazuje konkretny podtyp, property oszczędza rzutowań u konsumentów.
+3. **Klasa zagnieżdżona definicji**: `type="DefinicjaDokumentu" cstype="DokumentST.DefDokST"`
+   (SrodkiTrwale).
+4. **Uogólnienie do bazy**: `cstype="Row"`, `cstype="IRow"`, `cstype="GuidedRow"` — property
+   typu bazowego (np. by nie referować typu z innego assembly).
+5. **Typ prosty**: `type="datetime" cstype="DateShortTime"` (Kadry) —
+   kolumna SQL pozostaje `datetime`, property jest `DateShortTime` z rzutowaniami w obie strony.
+
+Pułapki:
+- Rzutowanie w getterze jest twarde — **każdy** wiersz wskazywany przez kolumnę musi być
+  przypisywalny do `cstype`, inaczej `InvalidCastException` w runtime; generator tego nie
+  weryfikuje.
+- Gdy `cstype` to interfejs, lookup UI może wymagać, by implementowała go dokładnie jedna
+  klasa — warto zostawić w interfejsie komentarz,
+  że nie wolno go implementować w innych klasach.
+- Wartość trafia dosłownie do C# — typ musi być rozwiązywalny w namespace'ach generowanego
+  pliku (`<using>`).
 
 ### Kolumny bazy a właściwości wiersza
 
