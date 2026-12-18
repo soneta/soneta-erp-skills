@@ -271,6 +271,19 @@ po zakończeniu), `fromto` (kasowanie ogranicza się do okresu).
   wiersze bez guida i wczyta listę z pliku.
 - Dopisanie wierszy w bazach już istniejących, z pominięciem obecnych → inicjalizator w kodzie
   (zob. *Pliki `*.dbinit.xml`* niżej).
+=======
+**Pusty element kolekcji też kasuje.** `<Rights />` czy `<Powiazane />` w istniejącym rekordzie
+usuwa wszystkie dotychczasowe wiersze tej kolekcji. Pętla kasująca działa przed sprawdzeniem, czy
+element jest pusty.
+- Pułapka w plikach ról (`SystemRole` w `*.dbinit.xml`) wygenerowanych eksportem: każdy ponowny import
+  roli zabiera jej prawa nadane z kodu. Ponowny import to konwersja bazy o wersji niższej niż `dbversion`
+  albo `dbmgr importxml`. Przykład: prawo roli do definicji procesu, które nadaje kod
+  definicji z kodu (`ExtendedWfDefinition`).
+- Objaw: czynności zależne od prawa do procesu znikają po konwersji. Na świeżej bazie wszystko działa,
+  bo rola powstaje wtedy jako nowy wiersz i nic nie jest kasowane.
+- Nowsze pliki ról platformy nie
+  mają elementów `<Rights />` ani `<Powiazane />`. Pliku ról nie zostawiaj z pustymi kolekcjami, chyba
+  że świadomie mają czyścić.
 
 **Detale (wiersze podrzędne) zapisuj zagnieżdżone w rodzicu, bez guidów.** Tabele detali nie
 powinny być guidowane (guided to obiekty główne — zob. *datapack-guidedrow*
