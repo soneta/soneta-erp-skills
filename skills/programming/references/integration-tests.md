@@ -285,6 +285,55 @@ Włączenie flagi przed zapisem = fałszywy Denied (`AccessWriteDeniedException`
 Sprzątanie i przywracanie flagi wykonuj w `try/finally`, żeby nieudany test nie zostawił
 konfiguracji w stanie włączonym.
 
+### Role i prawa operatora testów — zapisane w `ClassSetup`, nie w pamięci
+
+Rolę i prawo obiektowe dla operatora testów nadaje się **zapisem** sesji konfiguracyjnej w
+`ClassSetup` — `EditInConfigSession` robi `Commit` + `Save` i zamyka sesję, więc kolejne sesje testów
+liczą prawa już z nadanymi wierszami. Zapis i tak znika z wycofaniem transakcji testów po klasie
+(`EnableDbTransation`, domyślnie włączone). Źródło praw (`IRightsSource`), na którym nadajesz `Right`,
+też musi być zapisane w tym samym `EditInConfigSession`; w teście bierzesz je potem przez
+`GetConfig<T>(guid)`.
+
+```csharp
+private Guid projektGuid;
+
+public override void ClassSetup()
+{
+    base.ClassSetup();
+
+    EditInConfigSession((session, _) =>
+    {
+        var projekt = new Projekt { Nazwa = "TEST" };                 // źródło praw (IRightsSource)
+        session.AddRow(projekt);
+        projektGuid = projekt.Guid;
+
+        var entitle = session.Get(Login.Operator).Entitles.GetFirst().Entitle;
+        session.AddRow(new Right(entitle, projekt, false));              // prawo obiektowe
+
+        var role = session.GetBusiness().SystemRoles;                   // rola systemowa
+        session.AddRow(new EntitleRef(entitle, role[RolaGuid]));
+
+        // albo własna rola z jednym prawem ze schematu:
+        // var rola = session.AddRow(new SystemRole());
+        // rola.Name = "...";
+        // rola.SetAccessRight(węzeł RightSchemaNode znaleziony w session.RightSchema, AccessRights.Granted);
+        // session.AddRow(new EntitleRef(entitle, rola));
+    });
+}
+```
+
+**Nie działa:**
+
+- `new Right(...)` albo `new EntitleRef(...)` w `InConfigTransaction` bez zapisu — prawa liczone są
+  dalej bez nich;
+- `Right` na źródle praw dodanym tylko w pamięci testu.
+
+Objaw braku prawa obiektowego przy relacji z `relright="true"` to `AccessWriteDeniedException`
+(„Brak prawa do zapisu danych") już w **setterze relacji**, np. `Zamowienie.Projekt`.
+Wygenerowany setter woła `Row.CheckAccessDenied(Row other)`, czyli prawo do wskazywanego wiersza,
+a nowe źródło praw jest dla ról domyślnie Denied. Kolejność `AddRow` i ustawiania relacji nic tu nie
+zmienia.
+
 ### ⚠ Tabele `config="true"` są read-only w sesji operacyjnej
 
 Słowniki konfiguracyjne dodatku (tabele z `config="true"` w business.xml) **nie dadzą się edytować**

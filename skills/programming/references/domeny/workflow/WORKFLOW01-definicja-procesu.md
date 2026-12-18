@@ -285,6 +285,16 @@ foreach (WFTransition tranzycja in definicja.Transitions) { /* tranzycja.Name, S
   graficzną.
 - Workery designera diagramu definicji (otwarcie edytora) to czynności UI — nie są drogą do
   programowej budowy procesu.
+- **Definicja w kodzie (`ExtendedWfDefinition`) bez `SerializedDiagram` daje diagram z węzłami
+  ułożonymi jeden na drugim.** Konwerter definicji buduje wtedy diagram sam:
+  tory mają po 800×200, każde zadanie dostaje to samo położenie X=582, Y=41, a strzałki nie mają
+  punktów (`LinePoints: null`). Objaw: w edytorze wszystkie stany leżą w jednym miejscu. Lek: ustawić
+  `SerializedDiagram` w konstruktorze definicji — konwerter kopiuje go 1:1.
+  - Format: figura definicji (`Type` 0), tory (`Type` 1, `LaneIndex`), węzły (`Type` 2, 160×84,
+    `Bounds` względem toru, `OwningLane` = GUID roli procesowej), strzałki (`Type` 3, porty źródła
+    i celu, `LinePoints` we współrzędnych bezwzględnych).
+  - Konwerter zmienia definicję w bazie tylko po zmianie wersji, więc nowy układ wymaga podbicia
+    wersji definicji.
 
 ### WORKFLOW-A5 — Kopiowanie definicji procesu (★)
 

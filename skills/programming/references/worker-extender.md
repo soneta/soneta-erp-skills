@@ -134,6 +134,37 @@ Worker udostępnia metodę w menu Czynności za pomocą atrybutu `[Action("Tytu�
   [Warunki czynności](#warunki-czynności--isvisible--isenabled). **W kliencie web `IsEnabledXxx() == false`
   ukrywa czynność** tak samo jak `IsVisibleXxx()`.
 
+> **⚠️ Zasięg konwencji `IsEnabledXxx`/`IsVisibleXxx`/`IsCheckedXxx`/`GetNameXxx`:** lookup
+> `GetMethod("IsEnabled"+nazwa)` wykonuje **wyłącznie silnik akcji**
+> (akcje workerów; analogicznie `TaskAction`, `PluginActionInfo`). **Nie działa** dla zwykłej
+> metody kontekstu wołanej przez `Command MethodName="Xxx"` w pageformie — ścieżka nie-workerowa
+> woła metodę bez żadnego lookupu
+> `IsEnabled`/`IsReadOnly`; taka `IsEnabledXxx` obok metody wiersza to martwy kod. Przycisk
+> zwykłej metody blokuje się tylko jawnym `IsReadOnly="{...}"` w XML (uwaga na odwróconą
+> polaryzację względem IsEnabled). Metody `IsEnabledXxx` akcji mogą być statyczne lub instancyjne
+> — instancyjna wymusza utworzenie workera już przy rysowaniu menu — i mogą mieć parametry
+> wstrzykiwane z `Context` (`Action.invokeMethod` → `context.PrepareParams`).
+
+> **⚠️⚠️ Worker z parametrami (`[Context] Params`) + NIESTATYCZNA metoda konwencji = czynność
+> ZNIKA z menu.** Silnik akcji liczy „potrzebna instancja" z **wszystkich czterech** metod
+> (`IsEnabled`/`IsVisible`/`IsChecked`/`GetName`), więc każda niestatyczna wymusza
+> `context.CreateObject(null, typWorkera, data, false)` już przy rysowaniu menu. Tam `ContextInfo`
+> jest `null`, więc **nie ma kto otworzyć dialogu parametrów**: tworzenie obiektu
+> napotyka `[Context]` z `IsRequired=true`, którego nie ma w kontekście, i zwraca `null`;
+> na braku instancji silnik akcji oddaje wartość domyślną — dla
+> `IsVisible` **`false`** (czynność znika bez śladu w logu), dla `IsEnabled` — wyszarzenie.
+>
+> Rozwiązanie: **metoda konwencji `static`, biorąca wiersz parametrem**:
+> ```csharp
+> public static bool IsVisibleZatwierdz(DokumentHandlowy dokument)
+>     => dokument != null && dokument.Bufor;
+> ```
+> Instancja nie jest wtedy potrzebna, a parametr wiąże się z wierszem z listy/formularza
+> (`PrepareParams` → `CurrentData`). Dialog parametrów otwiera się normalnie przy właściwym
+> wywołaniu akcji — to inna ścieżka (`createWorker` z ustawionym `ContextInfo`).
+> **`[Context(Required = false)]` nie jest obejściem**: platforma pomija
+> wtedy taki element i dialog parametrów nigdy się nie pokaże.
+
 #### Przykład akcji wykonywanej grupowo na liście kontrahentów
 
 ```csharp
@@ -209,6 +240,69 @@ public class PokazKontrahentaDokumentuWorker
     public string GetNamePokaz() => "Pokaż kontrahenta: {0}".TranslateFormat(Dokument.Kontrahent?.Nazwa);
 }
 ```
+
+### ★ Czynność na zaznaczeniu listy — wołana raz na każdy wiersz
+
+Worker zarejestrowany na typie wiersza i wywołany z listy przy **kilku zaznaczonych wierszach** jest
+wywoływany **osobno dla każdego z nich** — w trybie `ActionMode.SingleSession` w jednej sesji
+. Przed **każdym** wywołaniem platforma
+liczy `IsEnabled`/`IsVisible` dla bieżącego wiersza. Gdy któreś z nich zwróci fałsz, rzuca `InvokeIsNotAllowedException`:
+„Operacja nie może być poprawnie wykonana dla wszystkich zaznaczonych zapisów…”. Poprzedza ją
+„Zapis: <wiersz>”, a cała sesja jest wycofana.
+
+Pułapka: worker z `[Context] Wiersz[] Wiersze` robi całe zaznaczenie już przy pierwszym wywołaniu.
+Jeśli zmienia przy tym warunek z `IsEnabled` (np. status), to drugie wywołanie zostaje zablokowane
+i wszystko się wycofuje. Przy jednym zaznaczonym wierszu błędu nie widać, a testy wołające metodę
+bezpośrednio też go nie łapią.
+
+Wzorzec platformy (`TransitionsForTasksWorker` w `Soneta.Workflow`): pierwszy przebieg odkłada wynik
+w kontekście, a kolejne go oddają. `IsEnabled` przepuszcza, gdy wynik już jest:
+
+```csharp
+public object Otworz()
+    => Context.GetOrDefault<Wynik>() is { } w ? w.Wartosc
+     : Zapamietaj(Context, ZrobCaleZaznaczenie());   // Context.Set(new Wynik(...)) i zwróć wartość
+
+public static bool IsEnabledOtworz(Context context)
+    => context.GetOrDefault<Wynik>() != null || CosSieKwalifikuje(context);
+```
+
+Ta sama wartość (ta sama referencja) zwrócona z każdego wywołania daje jeden komunikat wyniku.
+Kontekst jest nowy przy każdym uruchomieniu czynności, więc wynik nie przechodzi na następne kliknięcie.
+
+### ★ Zawężenie czynności do jednej zakładki / folderu — `UILocation`
+
+Pasek przycisków i menu Czynności są **wspólne dla całego okna**, nie dla zakładki: akcja
+zarejestrowana na typie formularza pokazuje się na każdej jego zakładce. `ActionAttribute` nie ma
+na to żadnego atrybutu (`Target`/`Mode` rozróżniają tylko formularz / listę / listę na formularzu),
+więc szukanie tam kończy się niczym.
+
+Rozstrzyga **kontekst**: metoda konwencyjna może przyjąć `Soneta.Types.UILocation` i zapytać,
+gdzie jest właśnie rysowana:
+
+```csharp
+public static bool IsVisibleDodaj(UILocation location)
+    => "Pozycje".TranslateIgnore().Equals(location.PageXmlName);
+```
+
+`UILocation` niesie m.in. `PageXmlName`, `FormType`, `PageType`, `DataType`, `FolderPath`,
+`FolderNormalizedPath`, `LookupTable`, `IsForm` — czyli pozwala zawęzić czynność także do
+konkretnego folderu menu albo do wywołania z lookupu.
+
+Trzy rzeczy, o które łatwo się potknąć:
+
+- **`PageXmlName` to nazwa z pliku pageformu, nie caption.** Dla
+  `MojObiekt.Pozycje.pageform.xml` jest to `"Pozycje"`, a nie widoczny nagłówek zakładki
+  (np. „Pozycje rozliczenia"). To identyfikator techniczny, więc `.TranslateIgnore()`, nie
+  `.Translate()`.
+- **Metoda musi być statyczna** (patrz pułapka o metodach konwencyjnych wyżej, przy
+  `[Action]`) — inaczej silnik tworzy instancję workera przy samym rysowaniu menu.
+- **`PageXmlName` bywa `null`**, bo `UILocation` opisuje też foldery i listy (jest nawet
+  `UILocation.Empty` z samym `FolderPath`). Wywołanie `location.PageXmlName.Equals(...)` rzuca
+  wtedy `NullReferenceException`; wynik jest pozornie poprawny (silnik łapie wyjątek i przyjmuje
+  `false`), ale **każde** narysowanie menu na takiej liście dopisuje wyjątek do
+  logu i zapala pasek „W logu znajdują się dodatkowe informacje". Dlatego odwracaj porównanie —
+  stała jako odbiornik — albo pisz `location?.PageXmlName == …`.
 
 ### Czynności dynamiczne — `GetActions`
 

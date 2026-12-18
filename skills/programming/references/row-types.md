@@ -133,6 +133,10 @@ Reguły:
 - `[assembly: BusinessRow(typeof(Podtyp), wartość)]` wiąże klasę z wartością — to **discovery**:
   ORM zbiera rejestracje ze wszystkich assembly, więc **dodatek może dorejestrować własny
   podtyp** bez modyfikacji modułu bazowego.
+- tabela podrzędna (relacja nadrzędna `readonly`) — konstruktor bazowy przyjmuje rodzica **i**
+  selector, `base(projekt, rodzaj)`; podtypy w osobnych plikach, relacje XML tylko do bazy, różnice
+  zachowania przez `abstract`/`override` zamiast `if (Typ == …)` — patrz `/soneta:business-xml`,
+  generated-classes.md, „Selector w tabeli podrzędnej”.
 
 ### Atrybut `[DefaultConstructor]`
 
@@ -207,6 +211,21 @@ i wyzwalanie przeliczeń (`OnEditing`/`OnDeleting`).
 | `OnRepacked()` | po przepakowaniu rekordu (reorganizacja danych w sesji) | rzadko nadpisywane; nie edytuj pól |
 | `OnImporting()` | przed ustawianiem pól w trakcie importu | podczas importu pola omijają standardowe properties biznesowe |
 | `OnImported()` | po ustawieniu wszystkich pól importowanego obiektu | uzupełnij logikę biznesową, która nie odpaliła się przez properties |
+
+**Pułapka: `OnDeleting` w kaskadzie (`delete="cascade"`).** `Row.Delete()` najpierw zbiera całe drzewo
+kaskady (`Row.Deleter`), wszystkim wierszom ustawia `Status |= RowStatus.Deleting`, potem woła `OnDeleting`
+każdego z nich, a `State = RowState.Deleted` dostają **dopiero po wszystkich** `OnDeleting`. Strażnik dziecka w stylu „nie usuwaj mnie, bo rodzic mnie używa”
+sprawdzający `Rodzic.State is RowState.Deleted` **nie zadziała** — w trakcie kaskady rodzic ma jeszcze
+`Unchanged`/`Modified` i odmowa zablokuje usunięcie rodzica. Usuwanie w toku rozpoznaje się po
+`Rodzic.Status.HasFlag(RowStatus.Deleting)` (tak robią platformowe `GetCanDelete` wierszy z kaskadą).
+
+Druga pułapka tego samego miejsca: `Deleter.Check` blokuje `Delete()` rodzica, gdy w relacji **bez**
+kaskady istnieje choć jedno dziecko **w bazie** — `ReferentialIntegrityException` („Nie można skasować obiektu
+'…'. Istnieją obiekty podrzędne '…' w relacji: …”). Kod wygląda, jakby sprawdzał tylko wiersze wczytane
+(`if (!st.IsEmpty) foreach (Row r in st.Loaded)`), ale `SubTable.IsEmpty` sam wczytuje do sesji pierwszy wiersz
+zakresu. Test na wierszu `Added` tego nie
+pokaże (relacja nowego wiersza nie pyta bazy). Dane zależne bez kaskady ORM (duże tabele) trzeba więc usunąć
+z bazy (SQL) **przed** `Delete()` rodzica — nie da się tego odłożyć do `Session.Saving`.
 
 `OnImporting`/`OnImported` dotyczą importu XML **według rekordów** — mechanizm i strukturę pliku
 opisuje artykuł *import-xml* w `/soneta:config`, a warstwę kodu

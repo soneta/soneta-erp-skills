@@ -661,3 +661,99 @@ foreach (WFTransition tr in wfTransitions.WgSource[task.Definition])
   jest **interaktywna** (`FormActionResult` + `QueryContext`) i waliduje m.in.
   `Tasks.IsLoggedUserTask`, `IsActiveProgress` — programowo używaj `SetUserDecision`
   (WORKFLOW-F2), worker zostaw UI.
+
+### WORKFLOW-C8 — Proces z kodu (`ExtendedWfDefinition`): etap oczekujący i decyzja wydana z kodu
+
+**Cel:** proces dostarczany konwersją (nieedytowalny, działa bez licencji BPM), który po akceptacji
+nie kończy się, tylko **czeka na etapie**, aż obiekt nadrzędny osiągnie stan — i wychodzi z niego
+sam, różnymi drogami w zależności od tego, co ten stan spowodowało. Do tego decyzja na zadaniu
+wydana z kodu (np. akceptacja wniosku „przy okazji” innej decyzji), zamiast `Terminate()`.
+
+**Elementy:**
+
+| Element | Gdzie | Uwagi |
+|---|---|---|
+| Definicja w kodzie | klasa `: ExtendedWfDefinition` + `[assembly: ExtendedWfDefinition(typeof(...))]` | węzły: `AddProcessRole(...).AddTaskDefinition(nazwa, XxxModule.YyyTableInfo, TaskDefinitionInfo.Start_w_Panelu_Workflow` / `Zadanie` / `Koniec_procesu, guid)` |
+| Tranzycje | `zrodlo.AddTransition(nazwa, cel, TransitionInfo.X, guid, isDefault, lp)` | typy `TransitionInfo`: `Decyzja_użytkownika`, `Bezwarunkowe_przejście`, `Zakończenie_podprocesu`, `Wyjście_ze_złączenia`, `Przejście_nie_kończące_zadania`, … |
+| Skrypt `EngineCode` | metody nazwane od zadań i tranzycji: spacja → `_`, słowa wielką literą (`"Czeka na zamknięcie"` → `Czeka_Na_Zamknięcie`) | łańcuch: `this.Zadanie.GetUser(...).GetRole(...).Tranzycja().Action(...).When(...)` |
+| Warunek tranzycji | `.When((obiekt, args) => …)` | zasila warunek realizacji przejścia |
+| Wieloetapowość | kilka zadań w łańcuchu | wzorzec: proces wizytówek kontrahentów w CRM |
+| Decyzja z kodu | `task.SetUserDecision("Akceptuj")` | to samo, co platformowe „Podejmij decyzję”; WORKFLOW-F2 |
+| Aktywne zadanie obiektu | `session.GetBusiness().Tasks.WgParent[wiersz].FirstOrDefault(t => t.IsActiveProgress)` | `Task.Parent` jest typu `IGuidedRow` — obiekt procesu musi być `guided` |
+
+**Wzorzec etapu oczekującego:**
+
+```csharp
+var etap = wnioskujacy.AddTaskDefinition("Czeka na zamknięcie", tabela, TaskDefinitionInfo.Zadanie, Id("0014"));
+var zrealizowane = wnioskujacy.AddTaskDefinition("Zrealizowane", tabela, TaskDefinitionInfo.Koniec_procesu, Id("0015"));
+var wycofane = wnioskujacy.AddTaskDefinition("Wycofane", tabela, TaskDefinitionInfo.Koniec_procesu, Id("0016"));
+
+akceptacja.AddTransition("Akceptuj", etap, TransitionInfo.Decyzja_użytkownika, Id("0101"), true, 1);
+etap.AddTransition("Zrealizowane", zrealizowane, TransitionInfo.Bezwarunkowe_przejście, Id("0103"));
+etap.AddTransition("Wycofane", wycofane, TransitionInfo.Bezwarunkowe_przejście, Id("0104"));
+
+EngineCode = @"void Initialize() {
+ this.Czeka_Na_Zamknięcie
+    .Zrealizowane().When((w, args) => w.Stan == MojStan.Zrealizowany)
+    .Wycofane().When((w, args) => w.Stan == MojStan.Wycofany);
+}";
+```
+
+Kod biznesowy ustawia tylko stan obiektu nadrzędnego. Przejście automatyczne z warunkiem realizuje się
+przy przeliczeniu zadania, czyli przy zapisie obiektu (WORKFLOW09). Etap jest przy tym zwykłym
+zadaniem w „Moich zadaniach” — działa jak przypomnienie dla osoby, która ma coś domknąć.
+
+**Pułapki:**
+
+- **`WFWorkflow.Terminate()` to platformowe „Zakończ proces”.**
+  Zadania dostają status **Odrzucony**, więc do zamknięcia procesu „z powodu X” lepszy jest własny
+  węzeł końcowy i tranzycja z warunkiem. `Terminate` żyje w `Soneta.Workflow`, a `SetUserDecision`
+  i `Tasks` — w `Soneta.Business`: decyzję wydaje się bez referencji do `Soneta.Workflow`.
+- **Decyzja z kodu uruchamia `.Action(...)` tranzycji.** Jeśli kod zmienił już stan obiektu,
+  akcja musi być idempotentna (np. „już zaakceptowany — tylko przeprowadź proces”).
+- **Usunięcie obiektu nadrzędnego z aktywnym zadaniem jest blokowane**. Bez aktywnych zadań zadania zostają odpięte od obiektu.
+- **GUID definicji trzymaj jako pełny literał.** Seria procesów to `00000000-0005-<numer>-<wiersz>-000000000000`
+  (konwencja GUID-ów repozytorium Soneta). Wolny numer szuka się grepem po
+  `00000000-0005-0…-0001-`, więc GUID złożony w kodzie z kawałków jest niewidoczny i kolejny proces
+  dostanie kolizję. Powtórzony GUID wywala konwersję. Węzły wspólnej klasy bazowej można wyliczać
+  z GUID-u definicji przez podmianę czwartego członu.
+- **Zmiana definicji w kodzie wymaga podbicia jej wersji** (trzeci parametr konstruktora
+  `ExtendedWfDefinition`, np. `"1.0"`). Konwerter definicji
+  przy tej samej wersji `Major.Minor` zostawia definicję w bazie bez zmian, także węzły i skrypt.
+  - **Mała wersja** (`1.0` → `1.1`) przebudowuje definicję w miejscu: `ClearWFDefinition` + `Convert`.
+  - **Duża wersja** (`1.x` → `2.0`) blokuje starą definicję (dostaje nowy GUID). Nowa wchodzi obok,
+    pod standardowym GUID-em. Procesy w toku zostają na starej.
+  - Działa tylko przy przebiegu `DatabaseInit` (konwersja bazy) i tylko dla definicji „zależnej”:
+    `DependentEngine` ustawia import, a odpięcie przez użytkownika jest nieodwracalne.
+  - **`EngineCode` jest kopiowany do bazy**.
+- **Klasy i składowe, których używa skrypt, to kontrakt tak długo, jak w bazie jest jakakolwiek wersja
+  definicji, która ich używa.** Podbicie wersji nie wystarcza: stara definicja zostaje w bazie
+  (zablokowana), a projekt runtime bazy dalej kompiluje jej skrypt. Są dwie drogi:
+  - zostawić klasę zgodności albo samą składową, z tą samą sygnaturą;
+  - usunąć stare definicje z baz razem z procesami (skrypt SQL, niżej) — gdy to dane deweloperskie
+    albo historia, której nie trzeba trzymać.
+  - Objaw (dopiero przy konwersji, po zablokowaniu starych wersji):
+    `Błąd kompilacji projektu 'Soneta.Runtime.Standard.Business'` …
+    `WFDefs\<nazwa> DWF 86\<nazwa> DWF 86.cs: Typ lub przestrzeń nazw "NazwaUsunietejKlasy" nie występuje…`.
+    Pada cały projekt runtime bazy, czyli także skrypty innych definicji.
+  - Ta sama konwersja zdążyła zablokować stare definicje i wgrać nowe, a padła dopiero na kompilacji.
+    Danych w bazie nie trzeba wycofywać.
+- **Usuwanie definicji z procesami poza programem (SQL).** Platforma sama nie usunie definicji
+  z procesami: `WFDefinition.GetCanDelete()` wymaga pustych `TaskDefs` i `WFWorkflows`.
+  Proces kasuje się `WFWorkflow.ForceDelete()`, tylko zakończony. Zbiór wierszy jednej definicji:
+  - `WFDefs` → `TaskDefs` (`WFDefinition` + `WFDefinitionType`), `WFProcessRoles`, `WFTransitions`
+    (`WfDefinition`), `WFWorkflows` → `Tasks` (`Definition` albo `WFWorkflow`);
+  - zależne od zadań: `TaskHistoryRels` (`Source`/`Target`, klucz bez kaskady), `ScheduleItems`;
+    kaskadą klucza obcego idą `NotifsRead`, `TaskLinkedObjs`, `WfTaskFlowErrors`;
+  - wtyczki: `WfPlugInItemsRef` (`Host` + `HostType` = zadanie, rola, przejście), `WfPlugInsRef`
+    (`Definition`); licznik `Liczniki.Nazwa = 'WFDefinition_ID_<ID>'` (usuwa go `WFDefinition.OnDeleted`).
+  - Odwołania polimorficzne pilnują wyzwalacze `<Tabela>_INTERFACEDELETE`. Część usuwa wiersze zależne
+    (`Rights`, `WfPlugInsRef`, `CodeFiles`, `Attachments`, `WizardDefs` przy `WFDefs`; wtyczki przy
+    `WFTransitions` i `WFProcessRoles`), a reszta robi `ROLLBACK` z błędem `Constraint … error`.
+    `Tasks` i `TaskDefs` takich wyzwalaczy nie mają, więc ich załączniki, wtyczki i kod usuwa się jawnie.
+  - Kolejność: historia zadań → zadania → procesy → przejścia → definicje zadań → role → definicja.
+  - Skrypt warto wyposażyć w tryb próby, odmowę przy procesach w toku i kontrolę odwołań
+    polimorficznych spoza zbioru.
+- **Do potwierdzenia na żywo:** czy `Bezwarunkowe_przejście` z `.When(...)` realizuje się samo przy
+  zapisie obiektu nadrzędnego, bez decyzji. Jeśli nie, to samo wyjście da się wydać z kodu przez
+  `SetUserDecision` z warunkiem `.When` jako zabezpieczeniem.

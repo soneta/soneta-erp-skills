@@ -427,6 +427,51 @@ zawsze dostępna. Nazwa pochodzi od nazwy modułu (np. moduł `Zlecenia` →
 `session.GetZlecenia()`). Nie pisz jej ręcznie i nie zastępuj wywołaniem `GetInstance`
 z jawną sesją.
 
+### 14.5 Komentarze — kod opisuje się sam
+
+Najpierw nazwa typu i składowej, stała, typ zwracany. Komentarz (`//`, `<summary>`, `<!-- -->`
+w business.xml) dopisuj tylko na to, czego nazwa nie uniesie:
+
+| Komentarz zostaje, gdy mówi o… | Przykład |
+|---|---|
+| pułapce platformy | „Proces stoi na wniosku, bo zapisy nie są guided (`Task.Parent` to `IGuidedRow`).” |
+| warunku wywołania niewidocznym w sygnaturze | „Pozycje czyta z bazy — dopiero po zapisie wniosku.” · „Bez transakcji — wołający uruchamia w niej proces.” |
+| odrzuconej oczywistej alternatywie | „Tylko dla stanu ręcznego — panel liczy się przy każdym wierszu listy.” |
+| semantyce, której nie widać z typu | „Brak kursu na dany dzień oznacza kurs z dnia poprzedniego.” |
+
+Zasady:
+
+- **1–3 zdania.** Bez historii zmian („wcześniej…”, „w wersji 1.1…”) i bez identyfikatorów zadań
+  albo decyzji z notatek spoza repozytorium — dla każdego poza autorem to martwy odsyłacz.
+- **W kodzie produkcyjnym (workery, model) bez komentarzy uzasadniających decyzję** — uzasadnienie
+  idzie do commita albo dokumentacji projektu. Bez komentarza nad oczywistym strażnikiem w metodzie
+  `[Action]` (`if (x.ProblemUsuniecia().IsNullOrEmpty()) x.Usun();` broni się sam).
+- **Nie powtarzaj nazwy ani nie streszczaj kodu.** Źle: `/// Decyzja „Akceptuj” o wniosku` nad
+  `ZatwierdzZapisy()`; summary klasy z listą przejść stanów nad funkcją `switch`, która je liczy;
+  komentarz w business.xml powtarzający summary klasy wiersza; `/// Jako źródło wartości albo w warunku.`
+  nad `Korzysta(kolumna)`, który sprawdza dokładnie te dwa miejsca; `/// Bez pojęć technicznych — nazwami
+  pól i datami.` nad `SkutekUsuniecia`.
+- **Jedna myśl w jednym miejscu.** Regułę opisuje summary klasy albo składowej, która ją realizuje —
+  nie powtarzaj jej nad właściwością, wołającym i workerem. Źle: „nazwa jest tożsamością pola” w summary
+  klasy, nad `ZmianyWzgledemPoprzedniego` i nad właściwością okna zatwierdzenia.
+- **Nie pisz, gdzie wynik jest używany** („Do okna zatwierdzenia.”, „Panel listy: …”, „Ten sam powód
+  silnik zgłasza w dzienniku”). Wołający się zmieniają, a komentarz zostaje i kłamie — to pokaże
+  „Find usages”.
+- **Zmiana zachowania = przegląd komentarzy, które je opisują.** Przed raportem wyszukaj w kodzie dawne
+  twierdzenie i popraw albo usuń komentarz. Źle (zostało po zmianie): „typ kolumny po założeniu już się
+  nie zmienia” nad enumem, gdy typ dało się już zmienić; „do panelu bocznego” po usunięciu sekcji z panelu.
+- **`description` kolumny i tabeli w business.xml widzi użytkownik** (podpowiedzi w programie) — bez
+  szczegółów implementacji. Źle: „opis, a nie relacja, bo okres znika przy scalaniu”.
+- **Summary w testach może opisywać scenariusz i założenia** (np. dlaczego prawa nadaje `ClassSetup`).
+- Komentarz przeniesiony razem z kodem albo powielający wzorzec, który już przeszedł przegląd,
+  zostaw — spójność z sąsiednim kodem. Czy wzorzec przeszedł przegląd, rozstrzyga
+  `git grep -F "<treść komentarza>" HEAD`.
+
+**Przed raportem z każdej zmiany kodu przejrzyj dopisane komentarze** — nie czekaj, aż wytknie je
+przegląd: `git diff -U0 | grep -E '^\+.*(//|<!--)'` dla zmienionych plików i wszystkie komentarze
+w nowych plikach. Każdy sprawdź według tabeli i zasad wyżej; w razie wątpliwości usuń.
+
+
 ---
 
 ## 15. Code review checklist (TL;DR)
@@ -480,3 +525,5 @@ Do szybkiej weryfikacji PR-a / refaktoringu:
 - [ ] Parametry `bool` nazwane (§14.3)
 - [ ] Nazewnictwo: logika biznesowa po polsku, klasy systemowe po angielsku (§14.3)
 - [ ] Moduły odczytywane przez `session.GetX()` (ew. `GetInstance(ISessionable)`), nie `session.Get<TModule>()` / `Modules[...]` (§14.4)
+- [ ] Komentarze tylko na to, czego nazwa nie uniesie; bez historii zmian i ID zadań; `description` w business.xml bez implementacji (§14.5)
+- [ ] Dopisane komentarze przejrzane przed raportem: bez streszczeń kodu, jedna myśl w jednym miejscu, bez „gdzie używane”, komentarze opisujące zmienione zachowanie poprawione (§14.5)

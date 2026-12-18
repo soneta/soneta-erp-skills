@@ -259,6 +259,50 @@ zarejestrowanej dla tej wartości. Każdy podtyp może mieć własną logikę (m
 > **Rozszerzalność:** dodatek może dorejestrować **własny** podtyp kolejnym
 > `[assembly: BusinessRow(typeof(MojNowyTyp), TypZgloszenia.Cos)]` — bez zmian w module bazowym.
 
+### Selector w tabeli podrzędnej — konstruktor z rodzicem
+
+Generowany konstruktor `Row` przyjmuje **wszystkie** kolumny `readonly` w kolejności z XML, więc
+w tabeli z relacją nadrzędną `readonly` (np. `keyprimary` do projektu) dostaje rodzica **i** selector.
+Przykład: tabela `Zgloszenie` z relacją nadrzędną `Projekt` (`readonly`) i kolumną `Rodzaj` z
+`selector="true"`. Wygenerowany konstruktor wiersza przyjmuje obie kolumny:
+
+```csharp
+protected ZgloszenieRow([Required] Projekt projekt, [Required] RodzajZgloszenia rodzaj) : base(true) { … }
+
+// tabela wybiera klasę po wartości z rekordu — ręczna klasa tabeli (ZgloszeniaTable) bez zmian
+protected override Row CreateRow(RowCreator creator) => CreateRow((int)((ZgloszenieRecord)creator.Record).Rodzaj, creator);
+```
+
+Klasa bazowa przekazuje oba parametry, a podtyp tylko rodzica (wartość selektora ustala sam):
+
+```csharp
+public abstract class Zgloszenie : ZgloszenieRow
+{
+    protected Zgloszenie(RowCreator creator) : base(creator) { }
+    protected Zgloszenie([Required] Projekt projekt, RodzajZgloszenia rodzaj) : base(projekt, rodzaj) { }
+}
+
+[assembly: BusinessRow(typeof(ZgloszenieBledu), RodzajZgloszenia.Blad)]
+public class ZgloszenieBledu : Zgloszenie
+{
+    public ZgloszenieBledu(RowCreator creator) : base(creator) { }
+    public ZgloszenieBledu([Required] Projekt projekt) : base(projekt, RodzajZgloszenia.Blad) { }
+}
+```
+
+- **Podtypy mogą leżeć w osobnych plikach** z własnym `[assembly: BusinessRow]` nad przestrzenią
+  nazw — zagnieżdżanie z kroku 3 nie jest wymagane.
+- **Relacje w XML wskazują tylko klasę bazową** (`type="Zgloszenie"`). Zawężenie do podtypu jest
+  w kodzie: konstruktor wiersza podrzędnego przyjmuje podtyp (np. `PozycjaZgloszeniaBledu(ZgloszenieBledu)`
+  przekazuje go do `base(zgloszenie)`), a kolekcje rodzica filtruje się `OfType<Podtyp>()`.
+- **Zamiast `if (Typ == …)` w metodach** — metoda `abstract`/`virtual` na bazie i `override`
+  w podtypach. Kod spoza tabeli (np. skrypt procesu Workflow na `XxxTableInfo`) woła metodę bazy.
+- **Zakładki:** `Baza.Zakladka.pageform.xml` widać na każdym podtypie, `Podtyp.Zakladka.pageform.xml`
+  tylko na nim ([form-xml binding.md](../../form-xml/references/binding.md#powiązanie-typu-z-formularzem)).
+- **Przerobienie istniejącej tabeli:** do kolumny enum dochodzi `readonly="true" selector="true"`.
+  Każdy zapisany wiersz musi mieć wartość z zarejestrowanym podtypem — wiersz z `0` albo z wartością
+  bez `[BusinessRow]` psuje odczyt całej tabeli (pułapka 1 w [SKILL.md](../SKILL.md)).
+
 ## Pozycje menu „Nowy..." — `[NewRow]`
 
 Atrybut **assembly-level** `[NewRow]` decyduje, które typy operator może **dodać z interfejsu**

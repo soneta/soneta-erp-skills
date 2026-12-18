@@ -111,7 +111,7 @@ Znacznik ★ przy kodzie wzorca oznacza, że wzorzec ma własny, dedykowany test
 |---|---|---|
 | WORKFLOW01 — Definicja procesu workflow (projektowanie) | [workflow/WORKFLOW01-definicja-procesu.md](workflow/WORKFLOW01-definicja-procesu.md) | WORKFLOW-A* |
 | WORKFLOW02 — Węzły procesu (definicje zadań) | [workflow/WORKFLOW02-wezly.md](workflow/WORKFLOW02-wezly.md) | WORKFLOW-B* |
-| WORKFLOW03 — Tranzycje i przepływ procesu | [workflow/WORKFLOW03-tranzycje.md](workflow/WORKFLOW03-tranzycje.md) | WORKFLOW-C* |
+| WORKFLOW03 — Tranzycje i przepływ procesu | [workflow/WORKFLOW03-tranzycje.md](workflow/WORKFLOW03-tranzycje.md) | WORKFLOW-C* (C8: proces z kodu `ExtendedWfDefinition`, etap oczekujący, decyzja z kodu) |
 | WORKFLOW04 — Proces — uruchamianie i cykl życia | [workflow/WORKFLOW04-proces-cykl-zycia.md](workflow/WORKFLOW04-proces-cykl-zycia.md) | WORKFLOW-D* |
 | WORKFLOW05 — Zadania operatora — odczyt i przegląd | [workflow/WORKFLOW05-zadania-odczyt.md](workflow/WORKFLOW05-zadania-odczyt.md) | WORKFLOW-E* |
 | WORKFLOW06 — Realizacja zadania workflow | [workflow/WORKFLOW06-realizacja-zadania.md](workflow/WORKFLOW06-realizacja-zadania.md) | WORKFLOW-F* |

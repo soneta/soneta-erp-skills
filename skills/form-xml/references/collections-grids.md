@@ -130,6 +130,47 @@ leżą wprost na obiekcie sterującym oknem (`{DataSource}`), **nie ustawiaj `Da
 Stronę C# (klasę parametrów `Params : ContextBase` vs property na obiekcie głównym z
 `[Accessor(AutoChange = true)]`) opisuje skill **`/soneta:programming`** (contextbase.md, context.md).
 
+### ★ Filtr nad listą na zakładce formularza — tylko w `DataBar` wewnątrz `Grid`
+
+Pole filtra w `Flow Class="DataBar"` **wewnątrz** `<Grid>` da się zmieniać także wtedy, gdy formularz
+jest **tylko do odczytu** (np. operator nie ma prawa edycji obiektu). To samo pole postawione nad gridem
+(w `Group`/`Row` strony) dziedziczy blokadę formularza i jest wyszarzone. Filtr nad podrzędną listą na
+zakładce (pageform) umieszczaj więc zawsze w `DataBar` wewnątrz `Grid`.
+
+Wzorzec: grid dostaje **`ViewInfo` z extendera**, `InitContext`
+wkłada do kontekstu listy klasę parametrów (`Params : ContextBase`, setter woła `OnChanged()`),
+`CreateView` buduje dane z tych parametrów, a pasek filtra ma `DataContext="{Context}"`:
+```xml
+<Page CaptionHtml="Obroty" DataContext="{DataSource}">
+  <Grid Width="*" Height="*" EditValue="{new ObrotyExtender.Pozycje}" IsToolbarVisible="true">
+    <Field CaptionHtml="Cena" Width="12" EditValue="{Cena}" />
+    <Flow Class="DataBar" DataContext="{Context}" Align="true">
+      <Field CaptionHtml="Magazyny" EditValue="{ObrotyParams.Magazyny}" />  <!-- klasa zagnieżdżona: {Typ+Params.Pole} -->
+    </Flow>
+  </Grid>
+</Page>
+```
+```csharp
+public ViewInfo Pozycje {
+    get {
+        var viewInfo = new ViewInfo();
+        viewInfo.InitContext += (_, args) => args.Context.Set(new ObrotyParams(args.Context));
+        viewInfo.CreateView += (_, args) => args.DataSource = args.Context.CreateObject<ObrotyWorker>().Pozycje;
+        return viewInfo;
+    }
+}
+```
+
+> **⚠️ Nie wiąż pola filtra z property extendera strony.** WinForms podpina pasek filtra gridu pod
+> **kontekst okna**, nie pod `DataContext` strony. Pole `{Filtr}` z property extendera ustawionego
+> jako `Page DataContext="{new …Extender}"` nie ma wtedy z czym się związać — filtr na zakładce
+> formularza w ogóle się nie pokazuje. Parametry trzymane w kontekście (`args.Context.Set(...)`
+> w `InitContext`) działają w obu klientach.
+
+Dlaczego to działa (WinForms): grid ma własny panel `DataBar` z osobną flagą `DataBarReadOnly`,
+domyślnie `false` i niezależną od blokady formularza. Web: zachowanie zgłoszone z praktyki,
+mechanizmu nie ustalono — **do potwierdzenia na żywo**.
+
 ## Powiązania
 
 - [../SKILL.md](../SKILL.md) — składnia formularza, `Field`, kontenery, `Class`, `Appearance`.

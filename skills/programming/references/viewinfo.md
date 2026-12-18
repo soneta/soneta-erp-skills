@@ -10,8 +10,11 @@ Skill `soneta:form-xml` opisuje pełną składnię plików `viewform.xml`/`pagef
 ## Spis treści
 
 - [Rejestracja folderu — atrybut `FolderView`](#rejestracja-folderu--atrybut-folderview)
+  - [Foldery dynamiczne — podfoldery budowane z danych](#foldery-dynamiczne--podfoldery-budowane-z-danych)
 - [Anatomia klasy ViewInfo](#anatomia-klasy-viewinfo)
 - [Eventy — gdzie zaszywać logikę](#eventy--gdzie-zaszywać-logikę)
+  - [Alternatywa: nadpisanie `OnXxx` zamiast podpinania eventu](#alternatywa-nadpisanie-onxxx-zamiast-podpinania-eventu)
+  - [Usuwanie z listy — `BeforeRemove`, `CanDeleteRow`, `GetCanDelete`](#usuwanie-z-listy--beforeremove-candeleterow-getcandelete)
   - [Kanoniczna para `InitContext` + `CreateView`](#kanoniczna-para-initcontext--createview)
 - [Klasa parametrów (`Params` / `WParams` / lub inna nazwa)](#klasa-parametrów-params--wparams--lub-inna-nazwa)
 - [Filtrowanie View — paleta narzędzi](#filtrowanie-view--paleta-narzędzi)
@@ -69,6 +72,55 @@ Checklista nowego folderu w pulpicie:
 - [ ] `Contexts` z licencją na pageform,
 - [ ] licencja w `Contexts` atrybutu folderu.
 
+### Foldery dynamiczne — podfoldery budowane z danych
+
+Gdy podfoldery mają wynikać z danych (np. folder na każdą linię biznesową, kategorię, definicję),
+zarejestruj **własną podklasę** `FolderViewAttribute` i nadpisz `GetChildren` — zwraca ona
+podfoldery jako nowe instancje atrybutów, tworzone w locie. Tak działają m.in. foldery
+kategorii kontrahenta w CRM i wielopoziomowe foldery pulpitów BI.
+
+```csharp
+[assembly: LinieFolderView("Moduł", IconName = "wykres", Priority = 10)]
+
+public class LinieFolderViewAttribute(string path) : FolderViewAttribute(path) {
+
+    // Domyślnie GetChildren = statyczne podfoldery z [assembly: FolderView("Moduł/...")]
+    protected internal override IEnumerable<FolderViewAttribute> GetChildren(Context cx)
+        => base.GetChildren(cx).Concat(
+            Module.GetInstance(cx.Login.ConfigSession).Linie.WgSymbolu.Cast<Linia>()
+                .Select(l => new LiniaFolderViewAttribute(this, l)));
+}
+
+public class LiniaListaFolderViewAttribute : FolderViewAttribute {
+    // ... ctor: base(rodzic.FullPath + "/Lista"), TableName, ViewType, zapamiętany Guid linii ...
+
+    protected internal override void PrepareContext(Context cx) {
+        base.PrepareContext(cx);
+        cx.Set(new FolderLinii(liniaGuid));   // znacznik, NIE wiersz — patrz pułapka niżej
+    }
+}
+```
+
+- **Modyfikator override zależy od `InternalsVisibleTo`.** Bazowe metody są `protected internal`.
+  Z assembly, które `Soneta.Business` widzi przez `InternalsVisibleTo` (np. moduły w repo
+  platformy), override musi być `protected internal override` — samo `protected` daje CS0507.
+  Z dodatku zewnętrznego odwrotnie: `protected override` (tak jest w CRM).
+- **Odświeżanie drzewa jest automatyczne** — platforma pyta o dzieci ponownie, gdy zmieni się
+  `GetChildrenVersion(cx)` (domyślnie `Database.SavingCacheCounter`, czyli po każdym zapisie).
+- **Dane do listy przez `PrepareContext`, nie przez parsowanie ścieżki.** CRM odczytuje kategorię
+  z `UILocation.FolderPath` — działa, ale pęka przy zmianie nazwy. Lepiej włożyć do kontekstu
+  identyfikator w `PrepareContext`.
+- ⚠ **`PrepareContext` bywa wołane na kontekście BEZ sesji** — m.in. przy klonowaniu kontekstu folderu, zanim powstanie sesja
+  listy. `cx.Session` jest wtedy `null` i odczyt wiersza kończy się `NullReferenceException` przy
+  wejściu na listę. Wkładaj do kontekstu sam identyfikator (Guid/ID w małym rekordzie), a wiersz
+  odczytuj dopiero w `ViewInfo` (`InitContext`/`CreateView`), w sesji listy.
+- **Nie trzymaj w atrybucie wierszy** — atrybut żyje dłużej niż sesja, z której go odczytano;
+  zapamiętaj Guid.
+- **Prawa:** każdy folder jest źródłem praw o nazwie = `FullPath`. Żeby dynamiczne foldery nie
+  mnożyły pozycji w drzewie uprawnień, zaimplementuj jawnie `IIdentAttribute` i deleguj do
+  rodzica.
+- Ukośnik `/` w nazwie z danych rozbija ścieżkę na dwa poziomy — zablokuj go albo zamień.
+
 ---
 
 ## Anatomia klasy ViewInfo
@@ -123,8 +175,76 @@ Logikę ViewInfo wprowadzasz przez handlery eventów dziedziczonych z `Soneta.Bu
 | `InitAllRowsContext` | jw. | Wariant "Wszystkie wiersze" — wyzeruj filtry do wartości "Razem"/"Wszystkie". Używany do mechanizmów globalnego wyszukiwania. Wtedy zbudowany View użyty jest przez "Global Search" programu i musi zwrócić wszystkie dostępne obiekty. |
 | `UpdateDataSource` | `UpdateDataSourceEventArgs` | Reakcja na zmianę źródła. Rzadko nadpisywane.                                                                                                                                                                                           |
 | `Action` | `ActionEventArgs` | Obsługa akcji wywołanej z toolbara/grida "Dodaj", "Edytuj", "Aktualizuj", "Usuń".                                                                                                                                                       |
-| `CanDeleteRow` | `CanDeleteRowEventArgs` | Walidacja przed kasowaniem (zwrócenie błędu blokuje delete).                                                                                                                                                                            |
+| `CanDeleteRow` | `CanDeleteRowEventArgs` | Walidacja przed kasowaniem (zwrócenie błędu blokuje delete; w desktopie wyszarza „Usuń” — zob. „Usuwanie z listy”).                                                                                                                    |
 | `SettingFocusedData` | `SettingFocusedDataEventArgs` | Ustalający wiersz w liście odpowiadający obiektowi na formularzu (może być inny).                                                                                                                                                       |
+
+### Alternatywa: nadpisanie `OnXxx` zamiast podpinania eventu
+
+Każdy z powyższych eventów ma w `ViewInfo` parę `protected virtual void OnXxx(args)`, która
+tylko wywołuje event:
+
+```csharp
+public event CreateViewEventHandler CreateView;
+protected virtual void OnCreateView(CreateViewEventArgs args) => CreateView?.Invoke(this, args);
+// tak samo: OnInitContext, OnInitAllRowsContext, OnUpdateDataSource, OnSettingFocusedData,
+// OnCanDeleteRow, OnAction
+```
+
+W **własnej podklasie** `ViewInfo` nadpisanie jest równoprawne i czystsze — bez delegata i bez
+`InitializeComponent()` tylko po to, żeby go podpiąć:
+
+```csharp
+public class FakturyViewInfo : ViewInfo {
+
+    public FakturyViewInfo() => ResourceName = "Faktury";
+
+    protected override void OnInitContext(ContextEventArgs args) {
+        base.OnInitContext(args);
+        args.Context.TryAdd(() => new Params(args.Context));
+    }
+
+    protected override void OnCreateView(CreateViewEventArgs args) {
+        base.OnCreateView(args);
+        args.View = args.Session.GetHandel().Faktury.WgNumeru.CreateView();
+    }
+}
+```
+
+- **Wołaj `base.OnXxx(args)`** — to `base` odpala event; bez niego handlery podpięte z zewnątrz
+  (`viewInfo.CreateView += ...`) nie zostaną wywołane.
+- Wzorzec z eventami (`CreateView += ...` w konstruktorze / `InitializeComponent`) to spadek po
+  designerze WinForms (`ViewInfo` jest `Component`) i dominuje w kodzie platformy (~1200 plików
+  wobec kilkunastu z override). Nadal jest jedyną drogą dla ViewInfo tworzonego **inline**
+  (`new ViewInfo()` w property extendera) — tam nie ma podklasy do nadpisania.
+
+### Usuwanie z listy — `BeforeRemove`, `CanDeleteRow`, `GetCanDelete`
+
+Kolejność po kliknięciu „Usuń” na liście (web i desktop; na formularzu dotyczy to `Grid`):
+
+1. Event `Action` z `ActionEventArgs.Actions.BeforeRemove`: `SelectedData` = zaznaczone wiersze, `FocusedData` = `null`.
+   - `args.Cancel = true` → koniec bez pytania (np. zamiast kasować, kod odpina relację).
+   - `args.FocusedData = wynik` → platforma pokazuje wynik jak rezultat workera i kończy **bez pytania i bez usuwania**. Tak zastępuje się
+     pytanie własnym komunikatem, np. odmową w `MessageBoxInformation`.
+2. Pytanie platformy „Czy na pewno chcesz skasować zapis…?”.
+3. Po „Tak”, dla każdego wiersza: `Row.GetCanDelete()`, event `CanDeleteRow` (`args.DisallowingException`),
+   `Action` z `Remove` (`Cancel` pomija wiersz), `row.Delete()` → `OnDeleting`.
+
+```csharp
+viewInfo.Action += (sender, args) => {
+    if (args.Action == ActionEventArgs.Actions.BeforeRemove)
+        args.FocusedData = Linia.OdmowaUsuniecia([.. args.SelectedData.OfType<Linia>()]); // null = zwykłe pytanie
+};
+```
+
+Pułapki:
+- `GetCanDelete() == false` i `CanDeleteRow` z wyjątkiem w desktopie **wyszarzają** „Usuń”
+ , a w webie odmawiają dopiero po „Tak”, przy
+  `GetCanDelete` ogólnym „Nie można kasować zapisu '{0}'.”. Gdy przycisk ma działać i wyjaśniać odmowę —
+  `BeforeRemove` + `FocusedData`.
+- „Usuń” w formularzu otwartym z listy idzie przez nawigator (nawigator listy) — pytanie bez `BeforeRemove`. Regułę biznesową trzymaj też w `OnDeleting` wiersza.
+- Desktop: przy sesji okna tylko do odczytu `BeforeRemove` nie jest przekazywany do ViewInfo. Do potwierdzenia
+  na żywo, czy dotyczy to list w folderach.
+- Zachowanie okna z `FocusedData` w obu klientach wynika z kodu; do potwierdzenia na żywo.
 
 ### Kanoniczna para `InitContext` + `CreateView`
 

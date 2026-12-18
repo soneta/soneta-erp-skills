@@ -241,6 +241,12 @@ t => LinqConditionMethods.In(t.Dostawca, kontra1, kontra2)
 t => LinqConditionMethods.In(t.Dostawca, kontraArr)
 ```
 
+> **Pułapka – tekstowe `RowCondition.Compile("…")` z liczbami.** Parser czyta przecinek zaraz po cyfrze jako
+> przecinek dziesiętny (`RowConditionCompiler.JumpNumber` przyjmuje `,` i `.` w liczbie), więc
+> `"Grupa in (1, 2)"` rzuca `ExpressionCompileException` „Po IN nie został domknięty nawias )". Liczby
+> rozdzielaj spacją przed przecinkiem: `"Grupa in (1 , 2)"`. Stringi w apostrofach (`'a', 'b'`) tego problemu
+> nie mają. Wersja LINQ (`LinqConditionMethods.In`) też nie – buduje `FieldCondition.In` bez parsera.
+
 ### Operatory logiczne i wyrażenia złożone
 
 ```csharp

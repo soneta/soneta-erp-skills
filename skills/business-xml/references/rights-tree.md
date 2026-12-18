@@ -154,6 +154,23 @@ Plik nie aktualizuje się sam — to drugi krok każdej zmiany struktury danych.
 | Błąd odczytu pliku | `<Type>` bez atrybutu `Path` | dodaj `Path=""` |
 | Wpis istnieje, ale nic nie robi | typ nie jest korzeniem (ma relację nadrzędną praw) | usuń martwy wpis, żeby nie mylił |
 | Prawa do tabeli w `Dodatki` mimo relacji `relright="true"` | relacja wskazuje obiekt `IRightsSource` — jest pomijana, tabela pozostaje korzeniem | dodaj wpis `<Type>` |
+| Węzły nowego modułu na czerwono w edytorze roli | to nie błąd: znacznik „nowy element od generacji roli” (opis niżej) | nic; widok zmienia filtr „Generacja” |
+| Pod każdą tabelą `• Zakładki` → `Dyskusja`, `Dokumenty dodatkowe` | strony z Soneta.Core zarejestrowane dla `IGuidedRow`, trafiają do każdej tabeli guided | nic; na formularzu widać je dopiero przy dyskusji / definicji dokumentu dodatkowego |
+
+### Czerwone węzły w edytorze roli — generacje schematu praw
+
+Kolor czerwony oznacza węzeł nowszy niż generacja roli. Przy starcie programu, gdy schemat praw ma
+węzły nieznane bazie (nowa tabela, zakładka, czynność), platforma zakłada nową generację i zapisuje ją
+w konfiguracji „Nowy system praw / Wersje elementów aktywnych”. Na bazie deweloperskiej każdy build
+z nowym węzłem tworzy osobną generację.
+
+Rola ma własną generację, a filtr „Generacja” nad drzewem domyślnie jej używa. Zapis roli podnosi jej
+generację do bieżącej tylko przy wyłączonym „Domyślnym zakazie dla nowych elementów”. Rola standardowa
+(guid `00000000-…`), np. „Pełny dostęp do programu”, jest w Release tylko do odczytu, więc jej generacja
+stoi w miejscu i wszystko, co doszło później, świeci na czerwono. Na samo prawo to nie wpływa: zakaz dla
+nowych elementów nigdy nie obejmuje roli `00000000-0015-0004-0003-…`. Import roli z `*.dbinit.xml`
+z `<Generation>0</Generation>` ustawia generację bieżącą, ale czerwień wraca przy następnej zmianie
+schematu, więc plik dbinit nie usuwa tego objawu.
 
 ## Checklista — po każdej zmianie w `business.xml`
 

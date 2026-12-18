@@ -1,10 +1,12 @@
 # Formularze budowane dynamicznie
 
-Jak zbudować formularz, w którym liczba pól nie jest znana z góry — bo wynika z konfiguracji,
-ze słownika albo z listy pozycji. Dwie techniki: **bindowanie po indeksie** (najprostsza, wystarcza
-w większości przypadków) i **generowanie elementów z kodu** przez `<Template>`.
+Jak zbudować formularz, w którym liczba pól albo zakładek nie jest znana z góry — bo wynika
+z konfiguracji, ze słownika albo z listy pozycji. Trzy techniki: **bindowanie po indeksie**
+(najprostsza, wystarcza w większości przypadków), **generowanie elementów z kodu** przez
+`<Template>` i **zakładki powtarzalne** przez `MultiDataSource` (§4) — gdy powtarza się cała
+zakładka, a nie pojedyncze pole.
 
-Na końcu pułapka, która dotyczy obu: **układ formularza jest cache'owany**.
+Po drodze pułapka, która dotyczy dwóch pierwszych: **układ formularza jest cache'owany** (§3).
 
 ---
 
@@ -139,11 +141,147 @@ używaj `Visibility`.
 Jeśli liczba generowanych pól naprawdę musi zależeć od danych, potrzebujesz osobnego układu dla
 każdego wariantu — a to znaczy, że o wyborze wariantu musi decydować coś, co wchodzi w klucz
 układu (typ, tryb, konfiguracja). W praktyce prościej jest wygenerować pola dla maksymalnej liczby
-pozycji i ukrywać nadmiarowe przez `Visibility`.
+pozycji i ukrywać nadmiarowe przez `Visibility` — **ale nie wewnątrz kolekcji**, patrz niżej.
+
+### 3.1. `Visibility` **nie działa na kolumnie gridu** (ani innej kolekcji)
+
+To najczęstsza pułapka tej rady, bo **milczy**: nie ma błędu, nie ma ostrzeżenia, kolumna po prostu
+zostaje widoczna na zawsze.
+
+Platforma filtruje dzieci kolekcji (`Grid`, `Cards`, …) **jeden raz**, przy budowie układu, i bierze pod
+uwagę **surowy napis** atrybutu `Visibility`: pusty albo nierozpoznany daje `Visible`, rozpoznawane są
+tylko enum (`Visible`/`Hidden`/`Collapsed`) i literały `0`/`1`/`true`/`false`. Napis `"{PokazKolumne3}"`
+nie jest żadnym z nich, więc **binding nigdy nie jest liczony**. `Visibility` na kolumnie gridu działa
+wyłącznie jako wartość stała wpisana w XML (`Visibility="false"`), co przy warunku zależnym od danych
+jest bezużyteczne.
+
+**Rozwiązanie: zbuduj kolekcję w kodzie** — w pageformie zostaje pusty kontener, a `GridElement`
+razem z kolumnami powstaje w metodzie renderującej:
+
+```xml
+<Stack Width="*" Height="*" RenderMethodName="RenderMacierz" RenderKey="{IloscKolumn}" />
+```
+
+```csharp
+public void RenderMacierz(UIElement element) {
+    var kontener = (ContainerElement)element;
+    kontener.Elements.Clear();
+
+    var grid = new GridElement {
+        EditValue = "{Wiersze}", Width = "*", Height = "*",
+        OrderBy = "Lp", EditInPlace = true, NewInPlace = true, IsToolbarVisible = true };
+
+    for (var n = 1; n <= IloscKolumn; n++)
+        grid.Elements.Add(new FieldElement {
+            CaptionHtml = "Kolumna {0}".TranslateFormat(n),
+            EditValue = "{Wartosc" + n + "}", Width = "20" });
+
+    kontener.Elements.Add(grid);
+}
+```
+
+`RenderKey` spięty z liczbą kolumn wymusza przerysowanie po jej zmianie — metoda renderująca idzie od
+nowa w obu klientach.
+
+Taki wzorzec stosuje m.in. okno wyników deduplikacji kontrahentów w CRM: pusty `<Stack>` z
+`RenderMethodName`/`RenderKey` i cały grid z pętlą po kolumnach budowany w kodzie.
+
+Alternatywa deklaratywna: `Renderable="{Warunek}"` na zadeklarowanych kolumnach. W odróżnieniu od
+`Visibility` **jest** liczone akcesorem i usuwa element z drzewa
+przed budową układu, więc kolumna znika z drzewa **przed** budową układu i powyższy filtr przestaje mieć
+znaczenie. Nadal jednak liczy się raz na budowę układu, więc bez `RenderKey` nie zareaguje na zmianę
+danych — i nie ma dla niego precedensu wewnątrz kolekcji.
 
 ---
 
-## 4. Nazwa pliku `*.form.xml` musi być globalnie unikalna
+## 4. Zakładki powtarzalne — `MultiDataSource`
+
+Gdy powtarza się **cała zakładka**, a nie pojedyncze pole. Jeden `<Page>` w jednym pliku
+`*.pageform.xml` rozwija się w **tyle zakładek, ile elementów ma wskazana kolekcja**, a każda
+dostaje swój element jako `DataContext`.
+
+```xml
+<Page Name="KatalogPage" MultiDataSource="{Katalogi}" CaptionHtml="{PodpisKatalogu}">
+  <!-- {BazyOpis}, MethodName="Usun" — to wszystko na ELEMENCIE kolekcji -->
+  <Field EditValue="{BazyOpis}" />
+  <Command CaptionHtml="Usuń" MethodName="Usun" />
+
+  <!-- do obiektu formularza trzeba zejść JAWNIE -->
+  <Command CaptionHtml="Dodaj" DataContext="{Zestaw}" MethodName="NastepnyKatalog" />
+</Page>
+```
+
+**Kontrakt:**
+
+| Reguła | Skutek |
+|---|---|
+| Atrybut wyłącznie na `<Page>` | inaczej błąd walidacji względem `Form.xsd` |
+| Wartość **musi** być ścieżką w klamrach | inaczej `ArgumentException` |
+| Korzeń ścieżki = **obiekt danych formularza** | nie obiekt zakładki ani kontekst rodzica |
+| Zwraca `IEnumerable` | inny typ = brak zakładek, bez błędu |
+| `DefaultVisible="false"` wyłącza stronę całkowicie | także wszystkie jej powtórzenia |
+
+### ⚠️ Cicha porażka
+
+Zła ścieżka, zły typ albo pusta kolekcja dają **ten sam efekt: brak zakładki, bez błędu i bez
+komunikatu** (`GetMultiDataSource` zwraca `null` i nikt tego nie zgłasza). Diagnoza: sprawdzić,
+czy getter kolekcji jest **w ogóle wołany** — jeśli nie, to ścieżka; jeśli tak, to dane.
+
+### Źródło: właściwość albo extender
+
+```xml
+MultiDataSource="{Katalogi}"                                  <!-- właściwość obiektu danych -->
+MultiDataSource="{new MojExtender.GetMultiPages()}"           <!-- metoda extendera -->
+MultiDataSource="{New MojExtender.Strony}"                    <!-- właściwość extendera -->
+```
+
+Extender to zwykły worker (`[assembly: Worker(typeof(...))]`), zwykle
+`Business.Generic.RowBasedWorker<T>`. Wybieraj go, gdy kolekcja jest czysto prezentacyjna, zależy
+od kontekstu UI albo wymaga cache'owania.
+
+### Wymagania wobec kolekcji
+
+1. **Tani getter bez efektów ubocznych** — wołany po **każdej** komendzie
+   i przy każdej zmianie danych,
+   nie tylko przy otwarciu okna.
+2. **Stabilna tożsamość elementów** — WinForms dopasowuje istniejące zakładki przez
+   `Equals` na źródle danych. Getter oddający
+   za każdym razem **nowe obiekty bez `Equals`** powoduje rozbiórkę i odbudowę całego paska
+   zakładek przy każdej zmianie danych. Kolekcja wierszy (`Row`) problemu nie ma — tożsamość
+   daje ORM. Kolekcja obiektów pomocniczych wymaga cache'a w extenderze.
+3. **Bez wierszy skasowanych** — filtruj po `RowState`, inaczej zostaje zakładka-duch.
+4. **Jawna kolejność** (`OrderBy`) — inaczej zakładki przestawiają się w trakcie pracy.
+
+### Pozostałe pułapki
+
+- **Sufiks `_m{i}`** — klient HTML dopisuje go do **każdego** `Name` w poddrzewie strony. Dotyczy testów i `FormActionResult.PageName`: dopasowanie idzie
+  `Name + "Page"` → `CaptionHtml` → policzony podpis, więc zakładkę powtarzalną wskazuje się
+  **podpisem**, nie nazwą.
+- **Przebudowa tylko przy zmianie liczby** — okno porównuje liczniki elementów i dopiero wtedy przebudowuje
+  całe drzewo kontrolek. Podmiana elementu przy tej samej liczbie **nie** odświeży zakładek w kliencie HTML.
+- **Pusta kolekcja = zero zakładek.** Nie ma „jednej zakładki domyślnej" — jeśli zakładka ma być
+  zawsze, `MultiDataSource` jest złym narzędziem.
+- **⚠️ WinForms sortuje zakładki po podpisie, HTML nie.** Wszystkie instancje mają to samo
+  `Priority` (pochodzą z jednego opisu formularza), więc WinForms sortuje je po podpisie, a klient HTML
+  wstawia je w kolejności kolekcji. Skutek: „Katalog 10" wypada na WinForms **przed** „Katalog 2",
+  a oba klienty pokazują inny porządek. **Podpis musi sortować się tak samo jak kolekcja** — numer wyrównany
+  (`Lp.ToString().PadLeft(2)`, `Lp.ToString("D3")`), nie surowy.
+- **Dwa klienty, dwie implementacje** — wspólny jest tylko opis formularza. Każdą zmianę
+  sprawdzać w obu.
+
+### `MultiDataSource` czy `<Template>`/`<Grid>`?
+
+| | `MultiDataSource` | `<Template>` / `<Grid>` |
+|---|---|---|
+| Jednostka powtórzenia | **zakładka** — osobny kontekst pracy | **wiersz** w jednym ekranie |
+| Kiedy | element ma własny komplet pól i własne komendy | pozycje ogląda się razem, porównuje, przestawia |
+| Rozsądna liczba | jednostki–dziesiątki (każda zmiana liczby to przebudowa okna) | dowolna |
+
+
+
+---
+
+## 5. Nazwa pliku `*.form.xml` musi być globalnie unikalna
 
 Zasoby formularzy są odnajdywane po **samej nazwie pliku** — bez ścieżki i bez przestrzeni nazw.
 Plik `Adres.form.xml` w dodatku trafia więc do tej samej puli, co plik o tej nazwie w bibliotece
