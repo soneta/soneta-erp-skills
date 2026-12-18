@@ -45,7 +45,7 @@ formularze obiektów z `Soneta.X` zapisuj w projekcie `Soneta.X.UI`, nie obok kl
 | **Config.*.pageform.xml** | `Config.{Nazwa}.pageform.xml` | Strona okna Opcji (Ustawienia); `CaptionHtml` z `/` = hierarchia drzewa Opcji — [references/binding.md](references/binding.md#strony-okna-opcji-konfiguracja) |
 | **viewform.xml** | `{NazwaWidoku}.viewform.xml` | Widok listy zarejestrowanej jako folder (listy główne) |
 | **gridform.xml** | `{IdentyfikatorListy}.gridform.xml` | Indywidualne ustawienia listy na formularzu |
-| **lookupform.xml** | `{NazwaPodpowiedzi}.lookupform.xml` | Lista wyboru (lookup) |
+| **lookupform.xml** | `{ResourceName}.lookupform.xml` | Lista wyboru (lookup) — nazwa niżej, „Którą `lookupform` bierze pole” |
 | **form.xml** | `{Nazwa}.form.xml` | Współdzielony fragment UI (include) |
 
 **Przykłady pageform.xml:** `Towar.Ogolne.pageform.xml`, `Kontrahent.Adresy.pageform.xml`
@@ -93,6 +93,12 @@ Kompletne pliki do skopiowania: [references/examples.md](references/examples.md)
 | `LabelWidth` | Szerokość samej etykiety |
 | `OuterWidth` | Szerokość **etykiety razem z polem** — tym wyrównuje się kolumny |
 | `Height` | Wysokość w wierszach lub px; `"*"` = wypełnij |
+
+> **⚠️ `DataContext` obejmuje też atrybuty tego samego elementu.** `Visibility`, `IsReadOnly`, `RenderKey`
+> i `CaptionHtml` na elemencie z własnym `DataContext="{new XExtender}"` liczą się już na extenderze —
+> platforma dokłada `DataContext` elementu do ścieżki przed kontekstami rodziców. Warunek z danych
+> wiersza stawiaj więc na rodzicu albo binduj przez extender (`{Wiersz.MaParametry}`). Objaw błędu:
+> grupa z `Visibility="{MaParametry}"` obok `DataContext` extendera jest zawsze ukryta.
 
 **`Renderable` vs `Visibility`.** `Renderable` jest liczone raz, przy budowie układu formularza, a
 zbudowany układ jest cache'owany (odbudowuje się m.in. po zapisie konfiguracji, przy zmianie języka
@@ -212,6 +218,13 @@ Są dwa poprawne układy wielokolumnowe; oba wymagają **określonych szerokośc
 > Taki układ renderuje „kolumny" jedna na drugiej — etykiety i pola się nakładają. Problemem nie
 > jest `Row` + `Stack` (to kanoniczny wzorzec dwukolumnowy), tylko brak szerokości kolumny.
 
+> **⚠️ `OuterWidth` ≠ `LabelWidth` + `Width`.** Układ dokłada do etykiety odstęp (`LabelPaddingX`, 20 px
+> w web i w WinForms), a pole z przyciskiem (data, lookup) ma jeszcze jego szerokość. Jednostka znaku jest
+> dla etykiety i pola ta sama, więc winny jest odstęp, nie skala. Objaw: `<Row><Stack OuterWidth="33"
+> LabelWidth="18">` z datami `Width="15"` i `Label Width="*"` obok — etykieta po prawej wchodzi pod
+> pole daty. Gdy pola w kolumnie mają **stałe** `Width`, `Stack` nie potrzebuje szerokości — liczy ją
+> z zawartości. `OuterWidth` dawaj z zapasem na odstęp tam, gdzie kolumny muszą mieć równą szerokość.
+
 Po zbudowaniu układu wielokolumnowego **zawsze zweryfikuj go wizualnie** zrzutem ekranu —
 [references/ux-design.md](references/ux-design.md).
 
@@ -262,9 +275,21 @@ Jest generowany **dynamicznie** — typ właściwości decyduje o kontrolce (int
 | `Important` | `true` — pole oznaczone jako ważne (wyróżnione w widoku) |
 | `IsReadOnly` | Warunek tylko do odczytu (bindowalne) — **zwykle zbędny**, patrz niżej |
 | `Format` | Formatowanie w standardzie .NET: `N2`, `d`, `C` |
-| `Footer` | Agregacja w stopce listy: `Sum`, `Count`, `Average`, `Min`, `Max` |
+| `Footer` | Agregacja w stopce listy: `Sum`, `Count`, `Average`, `Min`, `Max`, `None`; domyślnie `Auto` — patrz niżej |
 | `CheckedValue` | Wartość dla RadioButton — **zawsze przełącza edytor na radio**, patrz niżej |
 | `Class` | Klasy stylów |
+
+**`Footer` — domyślnie `Auto`, nie `None`.** `Auto` sumuje
+kolumny typów `int`/`long`/`short`/`byte`/`decimal`/`double` i `ISumable` (`Currency`, `Percent`,
+`Quantity`, `Time`…), resztę pomija. Wiersz sum jest domyślnie wyłączony (`Grid SumType="None"`),
+włącza go użytkownik. `Footer="None"` ma więc sens:
+- na kolumnie **liczbowej**, której suma nic nie znaczy (`Lp`, rok, kurs, licznik) — bez tego WinForms
+  pokaże przycisk Σ i zsumuje kolumnę;
+- na **wszystkich** kolumnach listy głównej (viewform), jeśli w kliencie web ma zniknąć „Lista → Sumuj”:
+  web sprawdza dosłownie `Footer != None`, więc `Auto` na kolumnie
+  tekstowej też włącza tę pozycję, choć suma wyjdzie pusta.
+
+Na kolumnie tekstowej, daty, enuma czy referencji w gridzie na pageform atrybut nic nie zmienia.
 
 **Kiedy NIE dodawać `IsReadOnly`.** Tryb tylko-do-odczytu jest wyliczany automatycznie — nie
 dokładaj `IsReadOnly="true"`, gdy pole i tak ma być nieedytowalne z jednego z poniższych powodów:
@@ -277,6 +302,14 @@ dokładaj `IsReadOnly="true"`, gdy pole i tak ma być nieedytowalne z jednego z 
 
 `IsReadOnly` na `Field` stosuj **tylko** gdy chcesz **nadpisać** ten standardowy mechanizm
 (np. zablokować w UI property, która ma setter i nie jest objęta `IsReadOnlyX()`).
+
+> **Kiedy platforma uznaje pole za read-only:** pole jest
+> read-only, gdy `descriptor.IsReadOnly` (brak settera, także kolumna `readonly` z business.xml i ścieżka
+> kończąca się na takiej property), gdy rodzic z bindingu jest read-only (`IsReadOnly()` obiektu), albo gdy
+> `IsReadOnly<X>()` zwraca `true`. `IsReadOnly="true"` na `Group` tylko propaguje to samo na dzieci. Kolumny
+> `Grid` bez `EditInPlace` i tak nie edytują — atrybut na nich jest martwy. W gridzie z `EditInPlace` klient
+> web liczy edytowalność kolumny z tego samego akcesora, więc konwencja `IsReadOnly<X>()` działa i tam;
+> ścieżka WinForms dla gridu w miejscu niesprawdzona.
 
 ### ★ Metody sterujące obok property — konwencja nazewnicza
 
@@ -296,9 +329,49 @@ Wszystkie są bezparametrowe i publiczne:
 Zaletą tych metod jest to, że logika zostaje przy danych i działa w każdym formularzu, który
 pokazuje to pole — nie trzeba jej powtarzać w XML.
 
+> **⚠️ `GetList<X>()` NIE robi comboboxa z pola `int` (ani innego typu z własnym edytorem).**
+> Platforma najpierw szuka edytora
+> przypisanego do **typu** (`int` ma swój), a `GetList` bierze pod uwagę dopiero, gdy żadnego nie
+> znajdzie — wtedy daje `ComboBox`. Objaw: lista istnieje, a pole jest zwykłą liczbą. Lekarstwo:
+> `[ControlEdit(ControlEditKind.ComboBox)]` na property; dla kolumny z business.xml
+> `<attribute>ControlEdit(ControlEditKind.ComboBox)</attribute>` w `<col>` (generator przepisuje
+> atrybut do `*.business.cs`). Atrybut nie zmienia struktury bazy — konwersja zbędna.
+
+> **Którą `lookupform` bierze pole.** Nazwą jest `ViewInfo.ResourceName` listy wyboru, a gdy jest
+> pusta — **nazwa tabeli**; brak `{nazwa}.lookupform.xml` = `{nazwa}.viewform.xml`. Pusta jest m.in.
+> wtedy, gdy `GetList<X>()` zwraca tablicę wierszy. Skutek: plik `Waluty.lookupform.xml` w dodatku zmienia
+> wybór waluty **w całym programie**.
+> Własna lista dla jednego pola: `GetList<X>()` zwraca `LookupInfo`, a jego element dostaje
+> `ViewInfoType` klasy `ViewInfo` z własnym `ResourceName`.
+> **Źródłem musi być `View`/`SubTable`, nie tablica wierszy.** WinForms przy `ViewInfoType` bierze tabelę
+> z widoku, sam tworzy widok z jej nazwy i dokłada **warunek** widoku źródła — tablica daje `table == null`
+> i `NullReferenceException` przy otwarciu listy. Zawężenie do wybranych wierszy:
+> `widok.Condition &= new FieldCondition.In("ID", ids)` (pusta lista = `1=0`); `FilterCondition`
+> WinForms w tej ścieżce gubi. Taki `ViewInfo` nie ustawia `NewRowTable`, więc lista nie ma „Nowy”.
+> Gdy `GetList` jest w module biznesowym, a `ViewInfo` w `.UI`, pole wiąże się przez extender
+> (`{new XExtender.Pole}`). *Do potwierdzenia na żywo:* pole wielokrotnego wyboru (`Wiersz[]`)
+> z takim lookupem w obu klientach.
+
 > **⚠️ Pułapka:** `IsVisible<X>()` działa **tylko wtedy, gdy element nie ma atrybutu `Visibility`
 > w XML**. Atrybut ma pierwszeństwo i po cichu wyłącza konwencję — pole będzie widoczne mimo
 > metody zwracającej `false`. Wybierz jedno: albo metodę przy property, albo `Visibility` w XML.
+
+> **`IsVisible<X>()` może zwracać `ElementVisibility`, nie tylko `bool`.** Wynik przechodzi przez
+> konwersję do `ElementVisibility`: `bool`
+> daje `Visible`/**`Collapsed`** (pole traci miejsce), a `ElementVisibility.Hidden` ukrywa pole
+> **z zachowaniem miejsca**. To jedyny sposób, by w wierszach listy budowanej szablonem schować
+> komórkę bez rozjechania kolumn. Oba klienty pytają o to tak samo, gdy pole nie ma `Visibility`.
+> Wewnątrz `Grid` konwencja nie działa.
+
+> **⚠️ Konwencja NIE obejmuje `Command`.** Punktem zaczepienia wyszukiwania `IsReadOnly<X>()` jest
+> **property z bindingu `EditValue`**. `Command` nie ma `EditValue`, więc nie ma akcesora — nazwa
+> z `MethodName` **nie jest** dopasowywana do żadnej metody `IsReadOnly<MethodName>()`. Dostępność
+> Commanda wynika tylko z: atrybutu `IsReadOnly` (literał albo binding), odziedziczonego read-only
+> rodzica, a dla metod workerowych z `ActionMode.Disabled/Hidden`. Przycisk sterowany
+> logiką wymaga więc jawnego `IsReadOnly="{...}"` w XML.
+
+> **Binding może wywołać metodę:** segment ścieżki zakończony `()` tworzy akcesor metody, np. `IsReadOnly="{IsReadOnlyUsun()}"` — bezparametrową
+> metodę publiczną można bindować tak samo jak property.
 
 ### ★ `[Accessor(AutoChange = true)]` dla property spoza rekordu
 
@@ -357,6 +430,12 @@ Typ property po drugiej stronie może być:
    Najmniej kodu, ale zaznaczenie gubi się przy przeładowaniu listy i trudniej ustawić je z kodu
    niż zwykłe pole `bool`.
 
+> **⚠️ Enum `[Flags]` nie ma edytora wielokrotnego wyboru — w żadnym kliencie.** Pole enum to zawsze
+> lista jednokrotnego wyboru z `Enum.GetValues` (albo z `GetList…`), w WinForms i w web. Kombinacji bitów nie da się kliknąć. ORM zapisze ją bez sprzeciwu (kolumna enum to
+> `int`, `Enum.IsDefined` nie jest sprawdzane), więc kolumna `[Flags]` w business.xml działa. W UI pokazuje
+> się ją jako kilka pól `bool` (wzorzec 1/2 wyżej) — property na wierszu z getterem `HasFlag` i setterem
+> zapalającym/gaszącym bit; samego pola enum nie wystawia się na formularzu.
+
 **Pole wieloliniowe (memo).** Wieloliniowy edytor tekstu to zwykły `Field` z `Height="N"`
 (liczba wierszy). **Tryb wieloliniowy włącza sam fakt podania `Height`** — dowolna niepusta
 wartość (`"4"`, `"250px"`, `"*"`) wystarczy; `Width` nie ma z tym nic wspólnego, choć zwykle daje
@@ -391,6 +470,30 @@ edytora:
 `Command` wywołuje metodę (`MethodName`) lub otwiera obiekt (`OpenMethodName`) z kontekstu —
 zwykle z extendera/workera. Co taka akcja zwraca (action result: zamknięcie okna, otwarcie
 formularza, komunikat) opisuje skill **`/soneta:programming`** (action-result.md, worker-extender.md).
+
+> **⚠️ `Label` wielowierszowa musi mieć `Height`, a `Height` nie jest bindowalne.** Klient desktopowy
+> nie dopasowuje wysokości etykiety do tekstu: bez `Height` rysuje jeden wiersz i ucina resztę
+> (`Class="MultilineLabel"` tego nie zmienia). `Height` czyta tylko literał liczbowy albo px
+> więc `Height="{Wysokosc}"` nic nie da. Sztywna wartość
+> dla najdłuższego wariantu tekstu zostawia pustą przestrzeń przy krótszym. Etykietę o wysokości
+> zależnej od tekstu daje pusty kontener z `RenderMethodName` i `RenderKey` spiętym z tekstem; metoda
+> liczy wiersze (z zapasem na zawijanie linii dłuższych niż okno) i tworzy `LabelElement`:
+> ```xml
+> <Stack Width="*" RenderMethodName="RenderOstrzezenie" RenderKey="{Ostrzezenie}" />
+> ```
+> ```csharp
+> public void RenderOstrzezenie(UIElement element) {
+>     var kontener = (ContainerElement)element;
+>     kontener.Elements.Clear();
+>     var etykieta = new LabelElement { CaptionHtml = Ostrzezenie.HtmlEncode().HtmlEncodeNewLine(),
+>                                       Width = "*", Height = Wiersze(Ostrzezenie).ToString() };
+>     etykieta.AddClass(UIClass.InfoLabel);
+>     etykieta.AddClass(UIClass.MultilineLabel);
+>     kontener.Elements.Add(etykieta);
+> }
+> ```
+> `Math` w takim kodzie pisz jako `System.Math`, bo `Soneta.Tools` ma własną klasę `Math` (CS0104).
+> Układ dynamiczny i cache układu — [references/dynamic-forms.md](references/dynamic-forms.md).
 
 ### Grid — listy i kolekcje
 
@@ -452,6 +555,59 @@ Składnia `Condition` może używać nawiasów kwadratowych gdy nazwa pola zawie
 Warunek `Appearance.Condition` to ta sama składnia co RowCondition w `Visibility`
 ([references/binding.md](references/binding.md)) — jego odpowiednikiem po stronie kodu jest
 `Expression<Predicate<TRow>>`; patrz skill **`/soneta:programming`** (rowcondition.md).
+
+### ★ Kolorowanie **wierszy** listy — cztery rzeczy, które trzeba wiedzieć
+
+`Appearance` wstawiony wprost w `Grid` (przed `Field`ami) koloruje **cały wiersz**.
+
+**1. Klamry muszą mieć postać `{?...}`.** To nie jest kosmetyka — WinForms bierze warunek
+wyłącznie z tego wzorca (musi zaczynać się od `{?`). Zapis `{Zatwierdzony}` zostawia
+pusty `ConditionString`, a **pusty warunek znaczy „zawsze"** więc reguła
+po cichu pomaluje **wszystkie** wiersze. HTML czyta ten sam atrybut jako ścieżkę accessora, więc tam `{Zatwierdzony}` „działa" — i właśnie dlatego rozjazd jest groźny:
+wygląda dobrze w jednym kliencie, psuje drugi.
+
+**2. Property wyliczane działają — kolumna nie jest wymagana.** Warunek czyta wartość zwykłym
+accessorem, nie SQL-em. Dodatkowo **samo `[Pole]` bez operatora** kompiluje
+się do warunku logicznego, a `not`/`!` jest obsługiwane.
+Dlatego stan obiektu opłaca się wyrazić property w klasie biznesowej i pytać o niego wprost:
+
+```xml
+<Appearance Condition="{?[Zatwierdzony]}" BackColor="#A8D8A8" ForeColor="#111111" />
+<Appearance Condition="{?[Anulowany]}"    BackColor="#B0B0B0" ForeColor="#111111" />
+```
+
+To czytelniejsze i odporniejsze niż odtwarzanie stanu z kolumn (`[Bufor] = False and [Stan] = 2`),
+bo znaczenie zostaje w kodzie — w jednym miejscu, gdzie da się je przetestować i zmienić.
+
+**3. Kolejność reguł rozstrzyga, ale w obu klientach inaczej się do tego dochodzi.** HTML
+iteruje reguły **od końca** i nadpisuje, WinForms idzie **od początku**
+i bierze pierwsze trafienie osobno dla koloru tekstu i tła. Efekt
+wychodzi ten sam — wygrywa **pierwsza** reguła w pliku — ale najbezpieczniej pisać warunki
+**rozłączne**, wtedy kolejność w ogóle nie ma znaczenia.
+
+**4. Kolory: unikaj czystej czerni i bieli, a pastele dawkuj mocniej.** Konwersja koloru
+na tekst idzie przez `ColorTranslator.ToHtml`, więc `#000000` wraca jako **nazwa** `"Black"`
+(analogicznie `"White"`) — a taki kolor nie zostaje nałożony; `#111111` zamiast `#000000` załatwia
+sprawę. Osobno: klient webowy nakłada tło wiersza **z kryciem 0.4 albo 0.6** (na przemian dla
+wierszy parzystych i nieparzystych) — sprawdzone w przeglądarce, wiersz dostaje
+`background-color: rgba(240,240,240,0.4)`. Pastelowe `#F0F0F0` daje po zmieszaniu z białym tłem
+~`#F6F6F6`, czyli **nie widać nic**. Dobieraj odcień tak, żeby docelowy był dopiero **wynik**
+zmieszania.
+
+> Gdy kolor „nie działa”, a reguły wyglądają poprawnie, sprawdź w DOM przeglądarki `style` wiersza:
+> `document.querySelectorAll('[class*="grid-row"]')` i `getAttribute('style')`.
+
+### Tło **kolumny** (`Appearance` w `Field` gridu) a pasy wierszy
+
+- **Bez `Condition` = zawsze**, w obu klientach.
+- **WinForms kładzie kolor pełny i ZASTĘPUJE pas wiersza** — kolumna wychodzi jednolitą, mocną
+  plamą. Web nakłada na komórkę to samo krycie co na wiersz (0.6/0.4), więc tam pasy przebijają same.
+- Żeby kolumna „miała pasy” w WinForms, potrzebne są **dwie reguły po parzystości wiersza**
+  (property `bool` na obiekcie wiersza, `{?[Parzysty]}` / `{?![Parzysty]}` — w kodzie C# `!`, nie
+  `not`: słowo w literale wywołuje błąd analizatora tłumaczeń SO0001/SO0006) i dwa odcienie
+  o jasności zbliżonej do pasów. Fazy obu klientów są zgodne — **pierwszy wiersz jest jasny**
+  (w WinForms jasna skórka daje pierwszemu wierszowi 252,252,252, a drugiemu 237,237,237; w web `.odd`
+  = biały, `.even` = `#E6E7E7`); dotyczy listy bez sortowania przez użytkownika. Stałe kolory nie znają skórki ciemnej.
 
 ## Powiązane skille — gdzie szukać strony kodu
 

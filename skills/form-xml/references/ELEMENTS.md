@@ -102,7 +102,7 @@ Zakładka formularza.
 | `Name` | string | Unikalny identyfikator |
 | `CaptionHtml` | string | Tytuł zakładki |
 | `Key` | string | Klucz zakładki |
-| `MultiDataSource` | string | Wielokrotne źródło danych |
+| `MultiDataSource` | string | **Zakładki powtarzalne** — ścieżka `{...}` do kolekcji; strona rozwija się w tyle zakładek, ile ma ona elementów, a każda dostaje swój element jako `DataContext`. Szczegóły i pułapki: `dynamic-forms.md` §4 |
 | `GroupIcon` | string | Ikona grupy |
 | `DefaultVisible` | boolean | Domyślna widoczność |
 | `FirstAction` | string | Pierwsza akcja |
